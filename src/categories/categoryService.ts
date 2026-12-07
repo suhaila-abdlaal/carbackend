@@ -12,22 +12,22 @@ import {
 } from './categoryRepository.js';
 
 export const createCategorySchema = z.object({
-  name: z.string().trim().min(2, 'Category name must be at least 2 characters').max(80),
+  category_name: z.string().trim().min(2, 'Category name must be at least 2 characters').max(80),
   daily_rate: z.coerce.number().positive('Daily rate must be greater than 0'),
-  deposit_amount: z.coerce.number().min(0, 'Deposit amount cannot be negative'),
 });
 
 export const updateCategorySchema = z
   .object({
-    name: z.string().trim().min(2, 'Category name must be at least 2 characters').max(80).optional(),
+    category_name: z
+      .string()
+      .trim()
+      .min(2, 'Category name must be at least 2 characters')
+      .max(80)
+      .optional(),
     daily_rate: z.coerce.number().positive('Daily rate must be greater than 0').optional(),
-    deposit_amount: z.coerce.number().min(0, 'Deposit amount cannot be negative').optional(),
   })
   .refine(
-    (data) =>
-      data.name !== undefined ||
-      data.daily_rate !== undefined ||
-      data.deposit_amount !== undefined,
+    (data) => data.category_name !== undefined || data.daily_rate !== undefined,
     { message: 'At least one field must be provided for update.' },
   );
 
@@ -60,7 +60,7 @@ export async function addCategory(input: unknown): Promise<Category> {
     throw new HttpError(400, parsed.error.issues[0]?.message ?? 'Invalid category data.');
   }
 
-  const existing = await findCategoryByName(parsed.data.name);
+  const existing = await findCategoryByName(parsed.data.category_name);
   if (existing) {
     throw new HttpError(409, 'Category name already exists.');
   }
@@ -79,8 +79,8 @@ export async function editCategory(categoryId: number, input: unknown): Promise<
     throw new HttpError(404, 'Category not found.');
   }
 
-  if (parsed.data.name !== undefined) {
-    const duplicate = await findCategoryByName(parsed.data.name);
+  if (parsed.data.category_name !== undefined) {
+    const duplicate = await findCategoryByName(parsed.data.category_name);
     if (duplicate && duplicate.category_id !== categoryId) {
       throw new HttpError(409, 'Category name already exists.');
     }

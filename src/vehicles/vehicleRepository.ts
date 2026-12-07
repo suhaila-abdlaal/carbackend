@@ -1,17 +1,14 @@
 import { pool } from '../db/database.js';
 import type { PaginationParams } from '../utils/validation.js';
 
-export type VehicleStatus = 'available' | 'rented' | 'maintenance';
+export type VehicleStatus = 'Available' | 'Rented' | 'Maintenance';
 
 export interface Vehicle {
   vehicle_id: number;
   category_id: number;
-  make: string;
-  model: string;
-  year: number;
   license_plate: string;
+  make_model: string;
   status: VehicleStatus;
-  created_at: Date;
 }
 
 export interface VehicleFilters {
@@ -21,19 +18,15 @@ export interface VehicleFilters {
 
 export interface CreateVehicleInput {
   category_id: number;
-  make: string;
-  model: string;
-  year: number;
   license_plate: string;
+  make_model: string;
   status?: VehicleStatus | undefined;
 }
 
 export interface UpdateVehicleInput {
   category_id?: number | undefined;
-  make?: string | undefined;
-  model?: string | undefined;
-  year?: number | undefined;
   license_plate?: string | undefined;
+  make_model?: string | undefined;
   status?: VehicleStatus | undefined;
 }
 
@@ -77,7 +70,7 @@ export async function findAllVehicles(
   const offsetParam = `$${values.length + 2}`;
 
   const result = await pool.query<Vehicle>(
-    `SELECT vehicle_id, category_id, make, model, year, license_plate, status, created_at
+    `SELECT vehicle_id, category_id, license_plate, make_model, status
      FROM vehicles
      ${clause}
      ORDER BY vehicle_id ASC
@@ -90,7 +83,7 @@ export async function findAllVehicles(
 
 export async function findVehicleById(vehicleId: number): Promise<Vehicle | null> {
   const result = await pool.query<Vehicle>(
-    `SELECT vehicle_id, category_id, make, model, year, license_plate, status, created_at
+    `SELECT vehicle_id, category_id, license_plate, make_model, status
      FROM vehicles
      WHERE vehicle_id = $1`,
     [vehicleId],
@@ -100,7 +93,7 @@ export async function findVehicleById(vehicleId: number): Promise<Vehicle | null
 
 export async function findVehicleByLicensePlate(licensePlate: string): Promise<Vehicle | null> {
   const result = await pool.query<Vehicle>(
-    `SELECT vehicle_id, category_id, make, model, year, license_plate, status, created_at
+    `SELECT vehicle_id, category_id, license_plate, make_model, status
      FROM vehicles
      WHERE UPPER(license_plate) = UPPER($1)`,
     [licensePlate.trim()],
@@ -110,16 +103,14 @@ export async function findVehicleByLicensePlate(licensePlate: string): Promise<V
 
 export async function createVehicle(data: CreateVehicleInput): Promise<Vehicle> {
   const result = await pool.query<Vehicle>(
-    `INSERT INTO vehicles (category_id, make, model, year, license_plate, status)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING vehicle_id, category_id, make, model, year, license_plate, status, created_at`,
+    `INSERT INTO vehicles (category_id, license_plate, make_model, status)
+     VALUES ($1, $2, $3, $4)
+     RETURNING vehicle_id, category_id, license_plate, make_model, status`,
     [
       data.category_id,
-      data.make.trim(),
-      data.model.trim(),
-      data.year,
       data.license_plate.trim().toUpperCase(),
-      data.status ?? 'available',
+      data.make_model.trim(),
+      data.status ?? 'Available',
     ],
   );
   const created = result.rows[0];
@@ -141,21 +132,13 @@ export async function updateVehicle(
     fields.push(`category_id = $${idx++}`);
     values.push(data.category_id);
   }
-  if (data.make !== undefined) {
-    fields.push(`make = $${idx++}`);
-    values.push(data.make.trim());
-  }
-  if (data.model !== undefined) {
-    fields.push(`model = $${idx++}`);
-    values.push(data.model.trim());
-  }
-  if (data.year !== undefined) {
-    fields.push(`year = $${idx++}`);
-    values.push(data.year);
-  }
   if (data.license_plate !== undefined) {
     fields.push(`license_plate = $${idx++}`);
     values.push(data.license_plate.trim().toUpperCase());
+  }
+  if (data.make_model !== undefined) {
+    fields.push(`make_model = $${idx++}`);
+    values.push(data.make_model.trim());
   }
   if (data.status !== undefined) {
     fields.push(`status = $${idx++}`);
@@ -172,7 +155,7 @@ export async function updateVehicle(
     `UPDATE vehicles
      SET ${fields.join(', ')}
      WHERE vehicle_id = $${idx}
-     RETURNING vehicle_id, category_id, make, model, year, license_plate, status, created_at`,
+     RETURNING vehicle_id, category_id, license_plate, make_model, status`,
     values,
   );
   return result.rows[0] ?? null;

@@ -11,43 +11,28 @@ import {
   type Payment,
   type PaymentFilters,
   type PaymentMethod,
-  type PaymentStatus,
 } from './paymentRepository.js';
 
-const paymentMethodSchema = z.enum(['cash', 'card', 'transfer']);
-const paymentStatusSchema = z.enum(['pending', 'completed', 'refunded']);
-const isoDateSchema = z
-  .string()
-  .trim()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be in YYYY-MM-DD format');
+const paymentMethodSchema = z.enum(['Cash', 'Card', 'Transfer']);
 
 export const paymentFilterSchema = z.object({
   rental_id: z.coerce.number().int().positive().optional(),
   method: paymentMethodSchema.optional(),
-  status: paymentStatusSchema.optional(),
 });
 
 export const createPaymentSchema = z.object({
   rental_id: z.coerce.number().int().positive('Rental ID must be a positive integer'),
   amount: z.coerce.number().positive('Payment amount must be greater than 0'),
-  payment_date: isoDateSchema.optional(),
   method: paymentMethodSchema,
-  status: paymentStatusSchema.optional(),
 });
 
 export const updatePaymentSchema = z
   .object({
     amount: z.coerce.number().positive('Payment amount must be greater than 0').optional(),
-    payment_date: isoDateSchema.optional(),
     method: paymentMethodSchema.optional(),
-    status: paymentStatusSchema.optional(),
   })
   .refine(
-    (data) =>
-      data.amount !== undefined ||
-      data.payment_date !== undefined ||
-      data.method !== undefined ||
-      data.status !== undefined,
+    (data) => data.amount !== undefined || data.method !== undefined,
     { message: 'At least one field must be provided for update.' },
   );
 
@@ -62,9 +47,6 @@ export function parsePaymentFilters(query: unknown): PaymentFilters {
   }
   if (parsed.data.method !== undefined) {
     filters.method = parsed.data.method as PaymentMethod;
-  }
-  if (parsed.data.status !== undefined) {
-    filters.status = parsed.data.status as PaymentStatus;
   }
   return filters;
 }
@@ -104,10 +86,6 @@ export async function addPayment(input: unknown): Promise<Payment> {
     throw new HttpError(404, 'Referenced rental not found.');
   }
 
-  if (rental.status === 'cancelled') {
-    throw new HttpError(409, 'Cannot record a payment for a cancelled rental.');
-  }
-
   return createPayment(parsed.data);
 }
 
@@ -135,4 +113,3 @@ export async function removePayment(paymentId: number): Promise<void> {
     throw new HttpError(404, 'Payment not found.');
   }
 }
-

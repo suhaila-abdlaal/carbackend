@@ -9,10 +9,8 @@ import {
   updateMaintenanceAndVehicleStatus,
   type MaintenanceFilters,
   type MaintenanceRecord,
-  type MaintenanceStatus,
 } from './maintenanceRepository.js';
 
-const maintenanceStatusSchema = z.enum(['scheduled', 'in_progress', 'completed', 'cancelled']);
 const isoDateSchema = z
   .string()
   .trim()
@@ -20,30 +18,21 @@ const isoDateSchema = z
 
 export const maintenanceFilterSchema = z.object({
   vehicle_id: z.coerce.number().int().positive().optional(),
-  status: maintenanceStatusSchema.optional(),
 });
 
 export const createMaintenanceSchema = z.object({
   vehicle_id: z.coerce.number().int().positive('Vehicle ID must be a positive integer'),
-  description: z.string().trim().min(3, 'Description must be at least 3 characters').max(500),
+  service_date: isoDateSchema.optional(),
   cost: z.coerce.number().min(0, 'Maintenance cost cannot be negative'),
-  maintenance_date: isoDateSchema.optional(),
-  status: maintenanceStatusSchema.optional(),
 });
 
 export const updateMaintenanceSchema = z
   .object({
-    description: z.string().trim().min(3).max(500).optional(),
+    service_date: isoDateSchema.optional(),
     cost: z.coerce.number().min(0, 'Maintenance cost cannot be negative').optional(),
-    maintenance_date: isoDateSchema.optional(),
-    status: maintenanceStatusSchema.optional(),
   })
   .refine(
-    (data) =>
-      data.description !== undefined ||
-      data.cost !== undefined ||
-      data.maintenance_date !== undefined ||
-      data.status !== undefined,
+    (data) => data.service_date !== undefined || data.cost !== undefined,
     { message: 'At least one field must be provided for update.' },
   );
 
@@ -58,9 +47,6 @@ export function parseMaintenanceFilters(query: unknown): MaintenanceFilters {
   const filters: MaintenanceFilters = {};
   if (parsed.data.vehicle_id !== undefined) {
     filters.vehicle_id = parsed.data.vehicle_id;
-  }
-  if (parsed.data.status !== undefined) {
-    filters.status = parsed.data.status as MaintenanceStatus;
   }
   return filters;
 }

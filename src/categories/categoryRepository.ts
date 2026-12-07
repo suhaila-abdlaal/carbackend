@@ -3,22 +3,18 @@ import type { PaginationParams } from '../utils/validation.js';
 
 export interface Category {
   category_id: number;
-  name: string;
+  category_name: string;
   daily_rate: string;
-  deposit_amount: string;
-  created_at: Date;
 }
 
 export interface CreateCategoryInput {
-  name: string;
+  category_name: string;
   daily_rate: number;
-  deposit_amount: number;
 }
 
 export interface UpdateCategoryInput {
-  name?: string | undefined;
+  category_name?: string | undefined;
   daily_rate?: number | undefined;
-  deposit_amount?: number | undefined;
 }
 
 export async function findAllCategories(
@@ -30,7 +26,7 @@ export async function findAllCategories(
   const total = Number(countResult.rows[0]?.total ?? 0);
 
   const result = await pool.query<Category>(
-    `SELECT category_id, name, daily_rate, deposit_amount, created_at
+    `SELECT category_id, category_name, daily_rate
      FROM categories
      ORDER BY category_id ASC
      LIMIT $1 OFFSET $2`,
@@ -42,7 +38,7 @@ export async function findAllCategories(
 
 export async function findCategoryById(categoryId: number): Promise<Category | null> {
   const result = await pool.query<Category>(
-    `SELECT category_id, name, daily_rate, deposit_amount, created_at
+    `SELECT category_id, category_name, daily_rate
      FROM categories
      WHERE category_id = $1`,
     [categoryId],
@@ -50,22 +46,22 @@ export async function findCategoryById(categoryId: number): Promise<Category | n
   return result.rows[0] ?? null;
 }
 
-export async function findCategoryByName(name: string): Promise<Category | null> {
+export async function findCategoryByName(categoryName: string): Promise<Category | null> {
   const result = await pool.query<Category>(
-    `SELECT category_id, name, daily_rate, deposit_amount, created_at
+    `SELECT category_id, category_name, daily_rate
      FROM categories
-     WHERE LOWER(name) = LOWER($1)`,
-    [name.trim()],
+     WHERE LOWER(category_name) = LOWER($1)`,
+    [categoryName.trim()],
   );
   return result.rows[0] ?? null;
 }
 
 export async function createCategory(data: CreateCategoryInput): Promise<Category> {
   const result = await pool.query<Category>(
-    `INSERT INTO categories (name, daily_rate, deposit_amount)
-     VALUES ($1, $2, $3)
-     RETURNING category_id, name, daily_rate, deposit_amount, created_at`,
-    [data.name.trim(), data.daily_rate, data.deposit_amount],
+    `INSERT INTO categories (category_name, daily_rate)
+     VALUES ($1, $2)
+     RETURNING category_id, category_name, daily_rate`,
+    [data.category_name.trim(), data.daily_rate],
   );
   const created = result.rows[0];
   if (!created) {
@@ -82,17 +78,13 @@ export async function updateCategory(
   const values: unknown[] = [];
   let idx = 1;
 
-  if (data.name !== undefined) {
-    fields.push(`name = $${idx++}`);
-    values.push(data.name.trim());
+  if (data.category_name !== undefined) {
+    fields.push(`category_name = $${idx++}`);
+    values.push(data.category_name.trim());
   }
   if (data.daily_rate !== undefined) {
     fields.push(`daily_rate = $${idx++}`);
     values.push(data.daily_rate);
-  }
-  if (data.deposit_amount !== undefined) {
-    fields.push(`deposit_amount = $${idx++}`);
-    values.push(data.deposit_amount);
   }
 
   if (fields.length === 0) {
@@ -105,7 +97,7 @@ export async function updateCategory(
     `UPDATE categories
      SET ${fields.join(', ')}
      WHERE category_id = $${idx}
-     RETURNING category_id, name, daily_rate, deposit_amount, created_at`,
+     RETURNING category_id, category_name, daily_rate`,
     values,
   );
   return result.rows[0] ?? null;

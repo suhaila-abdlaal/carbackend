@@ -1,37 +1,36 @@
 import { pool } from '../db/database.js';
 import type { PaginationParams } from '../utils/validation.js';
 
-export type RentalStatus = 'active' | 'completed' | 'cancelled';
+export type RentalStatus = 'Active' | 'Completed' | 'Overdue' | 'Cancelled';
 
 export interface Rental {
   rental_id: number;
-  vehicle_id: number;
   customer_id: number;
-  start_date: Date;
-  end_date: Date;
-  total_cost: string;
+  vehicle_id: number;
+  pickup_date: Date;
+  return_date: Date | null;
+  total_amount: string;
   status: RentalStatus;
-  created_at: Date;
 }
 
 export interface RentalFilters {
-  vehicle_id?: number | undefined;
   customer_id?: number | undefined;
+  vehicle_id?: number | undefined;
   status?: RentalStatus | undefined;
 }
 
 export interface CreateRentalTxParams {
-  vehicle_id: number;
   customer_id: number;
-  start_date: string;
-  end_date: string;
-  total_cost: number;
+  vehicle_id: number;
+  pickup_date: string;
+  return_date?: string | null | undefined;
+  total_amount: number;
 }
 
 export interface UpdateRentalInput {
-  start_date?: string | undefined;
-  end_date?: string | undefined;
-  total_cost?: number | undefined;
+  pickup_date?: string | undefined;
+  return_date?: string | null | undefined;
+  total_amount?: number | undefined;
   status?: RentalStatus | undefined;
 }
 
@@ -43,13 +42,13 @@ function buildWhereClause(filters: RentalFilters): {
   const values: unknown[] = [];
   let idx = 1;
 
-  if (filters.vehicle_id !== undefined) {
-    conditions.push(`vehicle_id = $${idx++}`);
-    values.push(filters.vehicle_id);
-  }
   if (filters.customer_id !== undefined) {
     conditions.push(`customer_id = $${idx++}`);
     values.push(filters.customer_id);
+  }
+  if (filters.vehicle_id !== undefined) {
+    conditions.push(`vehicle_id = $${idx++}`);
+    values.push(filters.vehicle_id);
   }
   if (filters.status !== undefined) {
     conditions.push(`status = $${idx++}`);
@@ -79,7 +78,7 @@ export async function findAllRentals(
   const offsetParam = `$${values.length + 2}`;
 
   const result = await pool.query<Rental>(
-    `SELECT rental_id, vehicle_id, customer_id, start_date, end_date, total_cost, status, created_at
+    `SELECT rental_id, customer_id, vehicle_id, pickup_date, return_date, total_amount, status
      FROM rentals
      ${clause}
      ORDER BY rental_id DESC
@@ -92,7 +91,7 @@ export async function findAllRentals(
 
 export async function findRentalById(rentalId: number): Promise<Rental | null> {
   const result = await pool.query<Rental>(
-    `SELECT rental_id, vehicle_id, customer_id, start_date, end_date, total_cost, status, created_at
+    `SELECT rental_id, customer_id, vehicle_id, pickup_date, return_date, total_amount, status
      FROM rentals
      WHERE rental_id = $1`,
     [rentalId],
@@ -102,20 +101,22 @@ export async function findRentalById(rentalId: number): Promise<Rental | null> {
 
 export async function createRentalWithVehicleLock(
   params: CreateRentalTxParams,
-): Promise<{ rental: Rental; dailyRate: number } | { error: 'VEHICLE_NOT_FOUND' | 'VEHICLE_UNAVAILABLE' }> {
+): Promise<
+  | { rental: Rental; dailyRate: number | null }
+  | { error: 'VEHICLE_NOT_FOUND' | 'VEHICLE_UNAVAILABLE' }
+> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
 
     const vehicleRes = await client.query<{
       vehicle_id: number;
+      category_id: number;
       status: string;
-      daily_rate: string;
     }>(
-      `SELECT v.vehicle_id, v.status, c.daily_rate
-       FROM vehicles v
-       JOIN categories c ON c.category_id = v.category_id
-       WHERE v.vehicle_id = $1
+      `SELECT vehicle_id, category_id, status
+       FROM vehicles
+       WHERE vehicle_id = $1
        FOR UPDATE`,
       [params.vehicle_id],
     );
@@ -126,27 +127,36 @@ export async function createRentalWithVehicleLock(
       return { error: 'VEHICLE_NOT_FOUND' };
     }
 
-    if (vehicle.status !== 'available') {
+    if (vehicle.status !== 'Available') {
       await client.query('ROLLBACK');
       return { error: 'VEHICLE_UNAVAILABLE' };
     }
 
-    const dailyRate = Number(vehicle.daily_rate);
+    const rateRes = await client.query<{ daily_rate?: string | number }>(
+      `SELECT * FROM categories WHERE category_id = $1`,
+      [vehicle.category_id],
+    );
+    const rawRate = rateRes.rows[0]?.daily_rate;
+    const dailyRate =
+      rawRate !== undefined && rawRate !== null && !Number.isNaN(Number(rawRate))
+        ? Number(rawRate)
+        : null;
+
     const rentalRes = await client.query<Rental>(
-      `INSERT INTO rentals (vehicle_id, customer_id, start_date, end_date, total_cost, status)
-       VALUES ($1, $2, $3::date, $4::date, $5, 'active')
-       RETURNING rental_id, vehicle_id, customer_id, start_date, end_date, total_cost, status, created_at`,
+      `INSERT INTO rentals (customer_id, vehicle_id, pickup_date, return_date, total_amount, status)
+       VALUES ($1, $2, $3::date, $4::date, $5, 'Active')
+       RETURNING rental_id, customer_id, vehicle_id, pickup_date, return_date, total_amount, status`,
       [
-        params.vehicle_id,
         params.customer_id,
-        params.start_date,
-        params.end_date,
-        params.total_cost,
+        params.vehicle_id,
+        params.pickup_date,
+        params.return_date ?? null,
+        params.total_amount,
       ],
     );
 
     await client.query(
-      `UPDATE vehicles SET status = 'rented' WHERE vehicle_id = $1`,
+      `UPDATE vehicles SET status = 'Rented' WHERE vehicle_id = $1`,
       [params.vehicle_id],
     );
 
@@ -178,17 +188,17 @@ export async function updateRentalAndVehicleStatus(
     const values: unknown[] = [];
     let idx = 1;
 
-    if (data.start_date !== undefined) {
-      fields.push(`start_date = $${idx++}::date`);
-      values.push(data.start_date);
+    if (data.pickup_date !== undefined) {
+      fields.push(`pickup_date = $${idx++}::date`);
+      values.push(data.pickup_date);
     }
-    if (data.end_date !== undefined) {
-      fields.push(`end_date = $${idx++}::date`);
-      values.push(data.end_date);
+    if (data.return_date !== undefined) {
+      fields.push(`return_date = $${idx++}::date`);
+      values.push(data.return_date);
     }
-    if (data.total_cost !== undefined) {
-      fields.push(`total_cost = $${idx++}`);
-      values.push(data.total_cost);
+    if (data.total_amount !== undefined) {
+      fields.push(`total_amount = $${idx++}`);
+      values.push(data.total_amount);
     }
     if (data.status !== undefined) {
       fields.push(`status = $${idx++}`);
@@ -203,7 +213,7 @@ export async function updateRentalAndVehicleStatus(
         `UPDATE rentals
          SET ${fields.join(', ')}
          WHERE rental_id = $${idx}
-         RETURNING rental_id, vehicle_id, customer_id, start_date, end_date, total_cost, status, created_at`,
+         RETURNING rental_id, customer_id, vehicle_id, pickup_date, return_date, total_amount, status`,
         values,
       );
       updatedRental = res.rows[0] ?? null;
@@ -213,10 +223,10 @@ export async function updateRentalAndVehicleStatus(
       updatedRental &&
       data.status !== undefined &&
       data.status !== currentRental.status &&
-      (data.status === 'completed' || data.status === 'cancelled')
+      (data.status === 'Completed' || data.status === 'Cancelled')
     ) {
       await client.query(
-        `UPDATE vehicles SET status = 'available' WHERE vehicle_id = $1 AND status = 'rented'`,
+        `UPDATE vehicles SET status = 'Available' WHERE vehicle_id = $1 AND status = 'Rented'`,
         [currentRental.vehicle_id],
       );
     }

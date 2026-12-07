@@ -1,38 +1,29 @@
 import { pool } from '../db/database.js';
 import type { PaginationParams } from '../utils/validation.js';
 
-export type PaymentMethod = 'cash' | 'card' | 'transfer';
-export type PaymentStatus = 'pending' | 'completed' | 'refunded';
+export type PaymentMethod = 'Cash' | 'Card' | 'Transfer';
 
 export interface Payment {
   payment_id: number;
   rental_id: number;
   amount: string;
-  payment_date: Date;
   method: PaymentMethod;
-  status: PaymentStatus;
-  created_at: Date;
 }
 
 export interface PaymentFilters {
   rental_id?: number | undefined;
   method?: PaymentMethod | undefined;
-  status?: PaymentStatus | undefined;
 }
 
 export interface CreatePaymentInput {
   rental_id: number;
   amount: number;
-  payment_date?: string | undefined;
   method: PaymentMethod;
-  status?: PaymentStatus | undefined;
 }
 
 export interface UpdatePaymentInput {
   amount?: number | undefined;
-  payment_date?: string | undefined;
   method?: PaymentMethod | undefined;
-  status?: PaymentStatus | undefined;
 }
 
 function buildWhereClause(filters: PaymentFilters): {
@@ -50,10 +41,6 @@ function buildWhereClause(filters: PaymentFilters): {
   if (filters.method !== undefined) {
     conditions.push(`method = $${idx++}`);
     values.push(filters.method);
-  }
-  if (filters.status !== undefined) {
-    conditions.push(`status = $${idx++}`);
-    values.push(filters.status);
   }
 
   return {
@@ -79,7 +66,7 @@ export async function findAllPayments(
   const offsetParam = `$${values.length + 2}`;
 
   const result = await pool.query<Payment>(
-    `SELECT payment_id, rental_id, amount, payment_date, method, status, created_at
+    `SELECT payment_id, rental_id, amount, method
      FROM payments
      ${clause}
      ORDER BY payment_id DESC
@@ -92,7 +79,7 @@ export async function findAllPayments(
 
 export async function findPaymentById(paymentId: number): Promise<Payment | null> {
   const result = await pool.query<Payment>(
-    `SELECT payment_id, rental_id, amount, payment_date, method, status, created_at
+    `SELECT payment_id, rental_id, amount, method
      FROM payments
      WHERE payment_id = $1`,
     [paymentId],
@@ -102,16 +89,10 @@ export async function findPaymentById(paymentId: number): Promise<Payment | null
 
 export async function createPayment(data: CreatePaymentInput): Promise<Payment> {
   const result = await pool.query<Payment>(
-    `INSERT INTO payments (rental_id, amount, payment_date, method, status)
-     VALUES ($1, $2, COALESCE($3::date, CURRENT_DATE), $4, $5)
-     RETURNING payment_id, rental_id, amount, payment_date, method, status, created_at`,
-    [
-      data.rental_id,
-      data.amount,
-      data.payment_date ?? null,
-      data.method,
-      data.status ?? 'completed',
-    ],
+    `INSERT INTO payments (rental_id, amount, method)
+     VALUES ($1, $2, $3)
+     RETURNING payment_id, rental_id, amount, method`,
+    [data.rental_id, data.amount, data.method],
   );
   const created = result.rows[0];
   if (!created) {
@@ -132,17 +113,9 @@ export async function updatePayment(
     fields.push(`amount = $${idx++}`);
     values.push(data.amount);
   }
-  if (data.payment_date !== undefined) {
-    fields.push(`payment_date = $${idx++}::date`);
-    values.push(data.payment_date);
-  }
   if (data.method !== undefined) {
     fields.push(`method = $${idx++}`);
     values.push(data.method);
-  }
-  if (data.status !== undefined) {
-    fields.push(`status = $${idx++}`);
-    values.push(data.status);
   }
 
   if (fields.length === 0) {
@@ -155,7 +128,7 @@ export async function updatePayment(
     `UPDATE payments
      SET ${fields.join(', ')}
      WHERE payment_id = $${idx}
-     RETURNING payment_id, rental_id, amount, payment_date, method, status, created_at`,
+     RETURNING payment_id, rental_id, amount, method`,
     values,
   );
   return result.rows[0] ?? null;
@@ -168,4 +141,3 @@ export async function deletePayment(paymentId: number): Promise<boolean> {
   );
   return (result.rowCount ?? 0) > 0;
 }
-

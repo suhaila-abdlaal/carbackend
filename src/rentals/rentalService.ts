@@ -14,7 +14,7 @@ import {
   type RentalStatus,
 } from './rentalRepository.js';
 
-const rentalStatusSchema = z.enum(['active', 'completed', 'cancelled']);
+const rentalStatusSchema = z.enum(['Active', 'Completed', 'Overdue', 'Cancelled']);
 const isoDateSchema = z
   .string()
   .trim()
@@ -30,36 +30,53 @@ export const createRentalSchema = z
   .object({
     vehicle_id: z.coerce.number().int().positive('Vehicle ID must be a positive integer'),
     customer_id: z.coerce.number().int().positive('Customer ID must be a positive integer'),
-    start_date: isoDateSchema,
-    end_date: isoDateSchema,
+    pickup_date: isoDateSchema,
+    return_date: isoDateSchema.nullable().optional(),
+    total_amount: z.coerce.number().min(0, 'Total amount cannot be negative').optional(),
   })
-  .refine((data) => data.end_date >= data.start_date, {
-    message: 'End date must be on or after start date.',
-    path: ['end_date'],
-  });
+  .refine(
+    (data) => !data.return_date || data.return_date >= data.pickup_date,
+    {
+      message: 'Return date must be on or after pickup date.',
+      path: ['return_date'],
+    },
+  );
 
 export const updateRentalSchema = z
   .object({
-    start_date: isoDateSchema.optional(),
-    end_date: isoDateSchema.optional(),
-    total_cost: z.coerce.number().min(0, 'Total cost cannot be negative').optional(),
+    pickup_date: isoDateSchema.optional(),
+    return_date: isoDateSchema.nullable().optional(),
+    total_amount: z.coerce.number().min(0, 'Total amount cannot be negative').optional(),
     status: rentalStatusSchema.optional(),
   })
   .refine(
     (data) =>
-      data.start_date !== undefined ||
-      data.end_date !== undefined ||
-      data.total_cost !== undefined ||
+      data.pickup_date !== undefined ||
+      data.return_date !== undefined ||
+      data.total_amount !== undefined ||
       data.status !== undefined,
     { message: 'At least one field must be provided for update.' },
   );
 
-function calculateRentalCost(startDateStr: string, endDateStr: string, dailyRate: number): number {
-  const start = new Date(`${startDateStr}T00:00:00Z`).getTime();
-  const end = new Date(`${endDateStr}T00:00:00Z`).getTime();
+function calculateRentalCost(
+  pickupDateStr: string,
+  returnDateStr: string | null | undefined,
+  dailyRate: number,
+): number {
+  const start = new Date(`${pickupDateStr}T00:00:00Z`).getTime();
+  const end = returnDateStr
+    ? new Date(`${returnDateStr}T00:00:00Z`).getTime()
+    : start;
   const diffDays = Math.round((end - start) / (1000 * 60 * 60 * 24));
   const billableDays = Math.max(1, diffDays);
   return Number((billableDays * dailyRate).toFixed(2));
+}
+
+function formatDateOnly(value: Date | string): string {
+  if (typeof value === 'string') {
+    return value.slice(0, 10);
+  }
+  return value.toISOString().slice(0, 10);
 }
 
 export function parseRentalFilters(query: unknown): RentalFilters {
@@ -119,18 +136,20 @@ export async function addRental(input: unknown): Promise<Rental> {
   if (!vehicleCheck) {
     throw new HttpError(404, 'Referenced vehicle not found.');
   }
-  if (vehicleCheck.status !== 'available') {
+  if (vehicleCheck.status !== 'Available') {
     throw new HttpError(409, `Vehicle is currently ${vehicleCheck.status} and cannot be rented.`);
   }
 
-  // Compute preliminary cost using category daily rate inside tx by passing estimated cost
-  const preliminaryCost = calculateRentalCost(parsed.data.start_date, parsed.data.end_date, 1);
+  const fallbackAmount =
+    parsed.data.total_amount ??
+    calculateRentalCost(parsed.data.pickup_date, parsed.data.return_date, 1);
+
   const txResult = await createRentalWithVehicleLock({
-    vehicle_id: parsed.data.vehicle_id,
     customer_id: parsed.data.customer_id,
-    start_date: parsed.data.start_date,
-    end_date: parsed.data.end_date,
-    total_cost: preliminaryCost,
+    vehicle_id: parsed.data.vehicle_id,
+    pickup_date: parsed.data.pickup_date,
+    return_date: parsed.data.return_date ?? null,
+    total_amount: fallbackAmount,
   });
 
   if ('error' in txResult) {
@@ -140,20 +159,22 @@ export async function addRental(input: unknown): Promise<Rental> {
     throw new HttpError(409, 'Vehicle is not available for rental.');
   }
 
-  const actualCost = calculateRentalCost(
-    parsed.data.start_date,
-    parsed.data.end_date,
-    txResult.dailyRate,
-  );
-
-  if (actualCost !== Number(txResult.rental.total_cost)) {
-    const updated = await updateRentalAndVehicleStatus(
-      txResult.rental.rental_id,
-      txResult.rental,
-      { total_cost: actualCost },
+  if (parsed.data.total_amount === undefined && txResult.dailyRate !== null) {
+    const actualAmount = calculateRentalCost(
+      parsed.data.pickup_date,
+      parsed.data.return_date,
+      txResult.dailyRate,
     );
-    if (updated) {
-      return updated;
+
+    if (actualAmount !== Number(txResult.rental.total_amount)) {
+      const updated = await updateRentalAndVehicleStatus(
+        txResult.rental.rental_id,
+        txResult.rental,
+        { total_amount: actualAmount },
+      );
+      if (updated) {
+        return updated;
+      }
     }
   }
 
@@ -171,13 +192,16 @@ export async function editRental(rentalId: number, input: unknown): Promise<Rent
     throw new HttpError(404, 'Rental not found.');
   }
 
-  const effectiveStart =
-    parsed.data.start_date ?? existing.start_date.toISOString().slice(0, 10);
-  const effectiveEnd =
-    parsed.data.end_date ?? existing.end_date.toISOString().slice(0, 10);
+  const effectivePickup = parsed.data.pickup_date ?? formatDateOnly(existing.pickup_date);
+  const effectiveReturn =
+    parsed.data.return_date !== undefined
+      ? parsed.data.return_date
+      : existing.return_date
+        ? formatDateOnly(existing.return_date)
+        : null;
 
-  if (effectiveEnd < effectiveStart) {
-    throw new HttpError(400, 'End date must be on or after start date.');
+  if (effectiveReturn && effectiveReturn < effectivePickup) {
+    throw new HttpError(400, 'Return date must be on or after pickup date.');
   }
 
   const updated = await updateRentalAndVehicleStatus(rentalId, existing, parsed.data);
@@ -205,4 +229,3 @@ export async function removeRental(rentalId: number): Promise<void> {
     throw error;
   }
 }
-

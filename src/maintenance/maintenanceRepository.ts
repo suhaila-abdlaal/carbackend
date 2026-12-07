@@ -1,36 +1,26 @@
 import { pool } from '../db/database.js';
 import type { PaginationParams } from '../utils/validation.js';
 
-export type MaintenanceStatus = 'scheduled' | 'in_progress' | 'completed' | 'cancelled';
-
 export interface MaintenanceRecord {
   maintenance_id: number;
   vehicle_id: number;
-  description: string;
+  service_date: Date;
   cost: string;
-  maintenance_date: Date;
-  status: MaintenanceStatus;
-  created_at: Date;
 }
 
 export interface MaintenanceFilters {
   vehicle_id?: number | undefined;
-  status?: MaintenanceStatus | undefined;
 }
 
 export interface CreateMaintenanceInput {
   vehicle_id: number;
-  description: string;
+  service_date?: string | undefined;
   cost: number;
-  maintenance_date?: string | undefined;
-  status?: MaintenanceStatus | undefined;
 }
 
 export interface UpdateMaintenanceInput {
-  description?: string | undefined;
+  service_date?: string | undefined;
   cost?: number | undefined;
-  maintenance_date?: string | undefined;
-  status?: MaintenanceStatus | undefined;
 }
 
 function buildWhereClause(filters: MaintenanceFilters): {
@@ -44,10 +34,6 @@ function buildWhereClause(filters: MaintenanceFilters): {
   if (filters.vehicle_id !== undefined) {
     conditions.push(`vehicle_id = $${idx++}`);
     values.push(filters.vehicle_id);
-  }
-  if (filters.status !== undefined) {
-    conditions.push(`status = $${idx++}`);
-    values.push(filters.status);
   }
 
   return {
@@ -73,7 +59,7 @@ export async function findAllMaintenance(
   const offsetParam = `$${values.length + 2}`;
 
   const result = await pool.query<MaintenanceRecord>(
-    `SELECT maintenance_id, vehicle_id, description, cost, maintenance_date, status, created_at
+    `SELECT maintenance_id, vehicle_id, service_date, cost
      FROM maintenance
      ${clause}
      ORDER BY maintenance_id DESC
@@ -88,7 +74,7 @@ export async function findMaintenanceById(
   maintenanceId: number,
 ): Promise<MaintenanceRecord | null> {
   const result = await pool.query<MaintenanceRecord>(
-    `SELECT maintenance_id, vehicle_id, description, cost, maintenance_date, status, created_at
+    `SELECT maintenance_id, vehicle_id, service_date, cost
      FROM maintenance
      WHERE maintenance_id = $1`,
     [maintenanceId],
@@ -120,32 +106,22 @@ export async function createMaintenanceWithVehicleLock(
       return { error: 'VEHICLE_NOT_FOUND' };
     }
 
-    if (vehicle.status === 'rented') {
+    if (vehicle.status === 'Rented') {
       await client.query('ROLLBACK');
       return { error: 'VEHICLE_RENTED' };
     }
 
-    const status: MaintenanceStatus = data.status ?? 'in_progress';
-
     const insertRes = await client.query<MaintenanceRecord>(
-      `INSERT INTO maintenance (vehicle_id, description, cost, maintenance_date, status)
-       VALUES ($1, $2, $3, COALESCE($4::date, CURRENT_DATE), $5)
-       RETURNING maintenance_id, vehicle_id, description, cost, maintenance_date, status, created_at`,
-      [
-        data.vehicle_id,
-        data.description.trim(),
-        data.cost,
-        data.maintenance_date ?? null,
-        status,
-      ],
+      `INSERT INTO maintenance (vehicle_id, service_date, cost)
+       VALUES ($1, COALESCE($2::date, CURRENT_DATE), $3)
+       RETURNING maintenance_id, vehicle_id, service_date, cost`,
+      [data.vehicle_id, data.service_date ?? null, data.cost],
     );
 
-    if (status === 'in_progress' || status === 'scheduled') {
-      await client.query(
-        `UPDATE vehicles SET status = 'maintenance' WHERE vehicle_id = $1`,
-        [data.vehicle_id],
-      );
-    }
+    await client.query(
+      `UPDATE vehicles SET status = 'Maintenance' WHERE vehicle_id = $1`,
+      [data.vehicle_id],
+    );
 
     await client.query('COMMIT');
 
@@ -175,21 +151,13 @@ export async function updateMaintenanceAndVehicleStatus(
     const values: unknown[] = [];
     let idx = 1;
 
-    if (data.description !== undefined) {
-      fields.push(`description = $${idx++}`);
-      values.push(data.description.trim());
+    if (data.service_date !== undefined) {
+      fields.push(`service_date = $${idx++}::date`);
+      values.push(data.service_date);
     }
     if (data.cost !== undefined) {
       fields.push(`cost = $${idx++}`);
       values.push(data.cost);
-    }
-    if (data.maintenance_date !== undefined) {
-      fields.push(`maintenance_date = $${idx++}::date`);
-      values.push(data.maintenance_date);
-    }
-    if (data.status !== undefined) {
-      fields.push(`status = $${idx++}`);
-      values.push(data.status);
     }
 
     let updatedRecord: MaintenanceRecord | null = currentRecord;
@@ -200,28 +168,10 @@ export async function updateMaintenanceAndVehicleStatus(
         `UPDATE maintenance
          SET ${fields.join(', ')}
          WHERE maintenance_id = $${idx}
-         RETURNING maintenance_id, vehicle_id, description, cost, maintenance_date, status, created_at`,
+         RETURNING maintenance_id, vehicle_id, service_date, cost`,
         values,
       );
       updatedRecord = res.rows[0] ?? null;
-    }
-
-    if (updatedRecord && data.status !== undefined && data.status !== currentRecord.status) {
-      if (data.status === 'completed' || data.status === 'cancelled') {
-        await client.query(
-          `UPDATE vehicles
-           SET status = 'available'
-           WHERE vehicle_id = $1 AND status = 'maintenance'`,
-          [currentRecord.vehicle_id],
-        );
-      } else if (data.status === 'in_progress' || data.status === 'scheduled') {
-        await client.query(
-          `UPDATE vehicles
-           SET status = 'maintenance'
-           WHERE vehicle_id = $1 AND status = 'available'`,
-          [currentRecord.vehicle_id],
-        );
-      }
     }
 
     await client.query('COMMIT');
@@ -241,4 +191,3 @@ export async function deleteMaintenance(maintenanceId: number): Promise<boolean>
   );
   return (result.rowCount ?? 0) > 0;
 }
-

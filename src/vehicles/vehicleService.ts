@@ -14,7 +14,7 @@ import {
   type VehicleStatus,
 } from './vehicleRepository.js';
 
-const vehicleStatusSchema = z.enum(['available', 'rented', 'maintenance']);
+const vehicleStatusSchema = z.enum(['Available', 'Rented', 'Maintenance']);
 
 export const vehicleFilterSchema = z.object({
   category_id: z.coerce.number().int().positive().optional(),
@@ -23,33 +23,23 @@ export const vehicleFilterSchema = z.object({
 
 export const createVehicleSchema = z.object({
   category_id: z.coerce.number().int().positive('Category ID must be a positive integer'),
-  make: z.string().trim().min(1, 'Make is required').max(60),
-  model: z.string().trim().min(1, 'Model is required').max(60),
-  year: z.coerce
-    .number()
-    .int()
-    .min(1980, 'Year must be 1980 or later')
-    .max(2028, 'Year cannot be in the distant future'),
   license_plate: z.string().trim().min(2, 'License plate is required').max(25),
+  make_model: z.string().trim().min(1, 'Make and model are required').max(120),
   status: vehicleStatusSchema.optional(),
 });
 
 export const updateVehicleSchema = z
   .object({
     category_id: z.coerce.number().int().positive().optional(),
-    make: z.string().trim().min(1).max(60).optional(),
-    model: z.string().trim().min(1).max(60).optional(),
-    year: z.coerce.number().int().min(1980).max(2028).optional(),
     license_plate: z.string().trim().min(2).max(25).optional(),
+    make_model: z.string().trim().min(1).max(120).optional(),
     status: vehicleStatusSchema.optional(),
   })
   .refine(
     (data) =>
       data.category_id !== undefined ||
-      data.make !== undefined ||
-      data.model !== undefined ||
-      data.year !== undefined ||
       data.license_plate !== undefined ||
+      data.make_model !== undefined ||
       data.status !== undefined,
     { message: 'At least one field must be provided for update.' },
   );
